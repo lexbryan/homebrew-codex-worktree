@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VERSION="0.1.0"
+PROGRAM="${0##*/}"
+
+usage() {
+  cat <<'EOF'
+codex-worktree 0.1.0
+
+Usage:
+  codex-worktree [wrapper-options] [codex-args...]
+
+Create a Git worktree, then launch the real codex command from inside it.
+Unknown arguments are forwarded unchanged to codex.
+
+Wrapper options:
+  --help             Show this help.
+  --version          Print the wrapper version.
+  --worktree         No-op compatibility flag for codex --worktree shims.
+  --name NAME        Human-friendly name used to derive the default slug.
+  --base REF         Base ref for new branches. Defaults to HEAD.
+  --branch BRANCH    Branch to create or check out. Defaults to codex/<slug>.
+  --root DIR         Directory that will contain worktrees. Uses DIR/<slug>.
+  --path DIR         Exact worktree path. Overrides --root.
+  --reuse            Reuse an existing worktree path instead of refusing it.
+  --no-fetch         Do not fetch before using an origin/... base ref.
+  --dry-run          Print what would happen without changing files.
+  --print-path       Create/reuse the worktree, print its path, and exit.
+
+Examples:
+  codex-worktree
+  codex-worktree --yolo
+  codex-worktree --base origin/main
+  codex-worktree --name fix-auth-timeout
+  codex-worktree --dry-run --model gpt-5 "fix the failing auth test"
+EOF
+}
+
+die() {
+  printf '%s: %s\n' "$PROGRAM" "$*" >&2
+  exit 1
+}
+
+slugify() {
+  local input="$1"
+  local slug
+
+  slug=$(
+    printf '%s' "$input" |
+      tr '[:upper:]' '[:lower:]' |
+      sed -E 's/[^a-z0-9_-]+/-/g; s/^-+//; s/-+$//; s/-+/-/g'
+  )
+
+  if [ -z "$slug" ]; then
+    date +%Y%m%d-%H%M%S
+  else
+    printf '%s\n' "$slug"
+  fi
+}
+
+abs_from_invocation() {
+  local path="$1"
+
+  case "$path" in
+    /*) printf '%s\n' "$path" ;;
+    *) printf '%s/%s\n' "$INVOCATION_PWD" "$path" ;;
+  esac
+}
+
+print_shell_command() {
+  local arg
+  local first=1
+
+  for arg in "$@"; do
+    if [ "$first" -eq 0 ]; then
+      printf ' '
+    fi
+    printf '%q' "$arg"
+    first=0
+  done
+  printf '\n'
+}
+
+require_value() {
+  local option="$1"
+
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+    die "$option requires a value"
+  fi
+}
+
+INVOCATION_PWD="$PWD"
+name=""
+base="HEAD"
+branch=""
+branch_was_set=0
+root_dir=""
+path_dir=""
+reuse=0
+no_fetch=0
+dry_run=0
+print_path=0
+codex_args=()
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --help)
+      usage
+      exit 0
+      ;;
+    --version)
+      printf '%s\n' "$VERSION"
+      exit 0
+      ;;
+    --worktree)
+      shift
+      ;;
+    --name)
+      require_value "$1" "${2:-}"
+      name="$2"
+      shift 2
+      ;;
+    --name=*)
+      name="${1#*=}"
+      [ -n "$name" ] || die "--name requires a value"
+      shift
+      ;;
+    --base)
+      require_value "$1" "${2:-}"
+      base="$2"
+      shift 2
+      ;;
+    --base=*)
+      base="${1#*=}"
+      [ -n "$base" ] || die "--base requires a value"
+      shift
+      ;;
+    --branch)
+      require_value "$1" "${2:-}"
+      branch="$2"
+      branch_was_set=1
+      shift 2
+      ;;
+    --branch=*)
+      branch="${1#*=}"
+      [ -n "$branch" ] || die "--branch requires a value"
+      branch_was_set=1
+      shift
+      ;;
+    --root)
+      require_value "$1" "${2:-}"
+      root_dir="$2"
+      shift 2
+      ;;
+    --root=*)
+      root_dir="${1#*=}"
+      [ -n "$root_dir" ] || die "--root requires a value"
+      shift
+      ;;
+    --path)
+      require_value "$1" "${2:-}"
+      path_dir="$2"
+      shift 2
+      ;;
+    --path=*)
+      path_dir="${1#*=}"
+      [ -n "$path_dir" ] || die "--path requires a value"
+      shift
+      ;;
+    --reuse)
+      reuse=1
+      shift
+      ;;
+    --no-fetch)
+      no_fetch=1
+      shift
+      ;;
+    --dry-run)
+      dry_run=1
+      shift
+      ;;
+    --print-path)
+      print_path=1
+      shift
+      ;;
+    --)
+      shift
+      while [ "$#" -gt 0 ]; do
+        codex_args+=("$1")
+        shift
+      done
+      ;;
+    *)
+      codex_args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this from inside a Git repository"
+repo_name=$(basename "$repo_root")
+repo_parent=$(cd "$(dirname "$repo_root")" && pwd -P)
+
+if [ -n "$name" ]; then
+  slug=$(slugify "$name")
+else
+  slug=$(date +%Y%m%d-%H%M%S)
+fi
+
+if [ -z "$branch" ]; then
+  branch="codex/$slug"
+fi
+
+git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "invalid branch name: $branch"
+
+if [ -n "$path_dir" ]; then
+  worktree_path=$(abs_from_invocation "$path_dir")
+elif [ -n "$root_dir" ]; then
+  worktree_root=$(abs_from_invocation "$root_dir")
+  worktree_path="$worktree_root/$slug"
+else
+  worktree_path="$repo_parent/$repo_name.worktrees/$slug"
+fi
+
+case "$base" in
+  origin/*) should_fetch=1 ;;
+  *) should_fetch=0 ;;
+esac
+
+if [ "$no_fetch" -eq 1 ]; then
+  should_fetch=0
+fi
+
+path_exists=0
+if [ -e "$worktree_path" ]; then
+  path_exists=1
+fi
+
+branch_exists=0
+if git -C "$repo_root" show-ref --verify --quiet "refs/heads/$branch"; then
+  branch_exists=1
+fi
+
+if [ "$path_exists" -eq 1 ] && [ "$reuse" -ne 1 ]; then
+  die "worktree path already exists: $worktree_path (use --reuse to use it)"
+fi
+
+if [ "$branch_exists" -eq 1 ] && [ "$path_exists" -eq 0 ] && [ "$branch_was_set" -ne 1 ]; then
+  die "branch already exists: $branch (use --branch to choose it explicitly or --name to pick a unique slug)"
+fi
+
+if [ "$dry_run" -eq 1 ]; then
+  printf 'repo: %s\n' "$repo_root"
+  printf 'base: %s\n' "$base"
+  printf 'branch: %s\n' "$branch"
+  printf 'path: %s\n' "$worktree_path"
+
+  if [ "$path_exists" -eq 1 ]; then
+    printf 'worktree: reuse existing path\n'
+  else
+    if [ "$should_fetch" -eq 1 ]; then
+      printf 'would run: '
+      print_shell_command git -C "$repo_root" fetch origin
+    fi
+
+    if [ "$branch_exists" -eq 1 ]; then
+      printf 'would run: '
+      print_shell_command git -C "$repo_root" worktree add "$worktree_path" "$branch"
+    else
+      printf 'would run: '
+      print_shell_command git -C "$repo_root" worktree add -b "$branch" "$worktree_path" "$base"
+    fi
+  fi
+
+  printf 'would launch in: %s\n' "$worktree_path"
+  printf 'codex command: '
+  print_shell_command codex "${codex_args[@]}"
+  exit 0
+fi
+
+if [ "$path_exists" -eq 1 ]; then
+  git -C "$worktree_path" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+    die "existing path is not a Git worktree: $worktree_path"
+else
+  worktree_parent=$(dirname "$worktree_path")
+  mkdir -p "$worktree_parent"
+
+  if [ "$should_fetch" -eq 1 ]; then
+    if [ "$print_path" -eq 1 ]; then
+      git -C "$repo_root" fetch origin >/dev/null
+    else
+      git -C "$repo_root" fetch origin
+    fi
+  fi
+
+  if [ "$branch_exists" -eq 1 ]; then
+    if [ "$print_path" -eq 1 ]; then
+      git -C "$repo_root" worktree add "$worktree_path" "$branch" >/dev/null
+    else
+      git -C "$repo_root" worktree add "$worktree_path" "$branch"
+    fi
+  else
+    if [ "$print_path" -eq 1 ]; then
+      git -C "$repo_root" worktree add -b "$branch" "$worktree_path" "$base" >/dev/null
+    else
+      git -C "$repo_root" worktree add -b "$branch" "$worktree_path" "$base"
+    fi
+  fi
+fi
+
+if [ "$print_path" -eq 1 ]; then
+  printf '%s\n' "$worktree_path"
+  exit 0
+fi
+
+codex_bin="${CODEX_WORKTREE_CODEX_BIN:-codex}"
+command -v "$codex_bin" >/dev/null 2>&1 || die "codex command not found in PATH"
+
+cd "$worktree_path"
+exec "$codex_bin" "${codex_args[@]}"

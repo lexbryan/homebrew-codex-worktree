@@ -1,0 +1,170 @@
+# codex-worktree
+
+`codex-worktree` creates a Git worktree, then launches the real `codex` command from inside it. It is meant to feel like a lightweight `codex --worktree` wrapper while keeping all non-wrapper arguments available to Codex.
+
+## Install
+
+Local install:
+
+```sh
+./install.sh
+```
+
+Install somewhere specific:
+
+```sh
+./install.sh --prefix "$HOME/.local"
+PREFIX=/usr/local ./install.sh
+```
+
+Manual install:
+
+```sh
+install -m 0755 bin/codex-worktree /usr/local/bin/codex-worktree
+```
+
+## Usage
+
+```sh
+codex-worktree
+codex-worktree --yolo
+codex-worktree --base origin/main
+codex-worktree --name fix-auth-timeout
+codex-worktree --dry-run --model gpt-5 "fix the failing auth test"
+```
+
+Wrapper options:
+
+```text
+--help             Show help.
+--version          Print the wrapper version.
+--worktree         No-op compatibility flag for codex --worktree shims.
+--name NAME        Human-friendly name used to derive the default slug.
+--base REF         Base ref for new branches. Defaults to HEAD.
+--branch BRANCH    Branch to create, or an existing branch to check out.
+--root DIR         Directory that will contain worktrees. Uses DIR/<slug>.
+--path DIR         Exact worktree path. Overrides --root.
+--reuse            Reuse an existing worktree path instead of refusing it.
+--no-fetch         Do not fetch before using an origin/... base ref.
+--dry-run          Print what would happen without changing files.
+--print-path       Create/reuse the worktree, print its path, and exit.
+```
+
+Everything else is forwarded unchanged to `codex`, including `--yolo`, `--model`, and prompts.
+
+## Behavior
+
+By default, run it from inside a Git repository:
+
+- Base ref: `HEAD`
+- Slug: `--name` slugified, otherwise a timestamp like `20260713-143000`
+- Branch: `codex/<slug>`, unless `--branch` is provided
+- Worktree path: `../<repo>.worktrees/<slug>`, unless `--root` or `--path` is provided
+- Fetch: runs `git fetch origin` when `--base` looks like `origin/...`, unless `--no-fetch` is set
+
+If the chosen path already exists, the command refuses to continue unless `--reuse` is set. When `--branch` names an existing local branch, the wrapper checks out that branch into the new worktree; otherwise it creates the branch from `--base`.
+
+Relative `--root` and `--path` values are resolved from the directory where you invoked `codex-worktree`.
+
+## Safety Notes
+
+`codex-worktree --yolo` forwards `--yolo` to Codex. The worktree keeps repository file edits separate from your current checkout, but it is not a security sandbox. Codex can still run commands, access credentials available to your shell, write outside the worktree if instructed or tooled to do so, and modify global configuration. Use `--dry-run` first when you want to inspect the branch and path that will be used.
+
+## Cleanup
+
+List worktrees:
+
+```sh
+git worktree list
+```
+
+Remove a worktree:
+
+```sh
+git worktree remove ../my-repo.worktrees/fix-auth-timeout
+```
+
+Delete the branch when done:
+
+```sh
+git branch -D codex/fix-auth-timeout
+```
+
+Clean stale worktree metadata:
+
+```sh
+git worktree prune
+```
+
+## Optional `codex --worktree` Shim
+
+Add this shell function to your shell profile if you want `codex --worktree ...` to call the wrapper:
+
+```sh
+codex() {
+  if [ "${1:-}" = "--worktree" ]; then
+    shift
+    command codex-worktree "$@"
+  else
+    command codex "$@"
+  fi
+}
+```
+
+Examples after adding the shim:
+
+```sh
+codex --worktree
+codex --worktree --yolo
+codex --worktree --name fix-auth-timeout
+```
+
+## Homebrew Publishing
+
+This is a single repository that is both the source repository and Homebrew tap: `lexbryan/homebrew-codex-worktree`.
+
+Users can install from the tap after it is published:
+
+```sh
+brew tap lexbryan/codex-worktree
+brew install codex-worktree
+```
+
+Publish flow for this repository:
+
+Create the GitHub repository `lexbryan/homebrew-codex-worktree`, then add the remote and push:
+
+```sh
+git remote add origin git@github.com:lexbryan/homebrew-codex-worktree.git
+git push -u origin main
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Compute the release tarball SHA:
+
+```sh
+curl -L https://github.com/lexbryan/homebrew-codex-worktree/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256
+```
+
+Then update the formula SHA and push the formula change:
+
+```ruby
+homepage "https://github.com/lexbryan/homebrew-codex-worktree"
+url "https://github.com/lexbryan/homebrew-codex-worktree/archive/refs/tags/v0.1.0.tar.gz"
+sha256 "<64-char sha256>"
+```
+
+```sh
+git add Formula/codex-worktree.rb
+git commit -m "Update formula sha256 for v0.1.0"
+git push
+```
+
+## Development
+
+Run the lightweight shell tests:
+
+```sh
+test/run.sh
+```
