@@ -60,3 +60,9 @@ case ":$PATH:" in
   *":$bindir:"*) ;;
   *) printf 'Add %s to PATH if your shell cannot find codex-worktree.\n' "$bindir" ;;
 esac
+
+resolved_command=$(command -v codex-worktree 2>/dev/null || true)
+installed_command="$bindir/codex-worktree"
+if [ -n "$resolved_command" ] && [ "$resolved_command" != "$installed_command" ]; then
+  printf 'Warning: your PATH resolves codex-worktree to %s before %s.\n' "$resolved_command" "$installed_command" >&2
+fi
