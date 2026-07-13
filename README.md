@@ -55,7 +55,7 @@ Wrapper options:
 --name NAME        Human-friendly name used to derive the default slug.
 --base REF         Base ref for new branches. Defaults to HEAD.
 --branch BRANCH    Branch to create, or an existing branch to check out.
---root DIR         Directory that will contain worktrees. Uses DIR/<slug>.
+--root DIR         Directory that will contain worktrees. Defaults to .codex/worktrees.
 --path DIR         Exact worktree path. Overrides --root.
 --reuse            Reuse an existing worktree path instead of refusing it.
 --no-fetch         Do not fetch before using an origin/... base ref.
@@ -72,10 +72,12 @@ By default, run it from inside a Git repository:
 - Base ref: `HEAD`
 - Slug: `--name` slugified, otherwise a timestamp like `20260713-143000`
 - Branch: `codex/<slug>`, unless `--branch` is provided
-- Worktree path: `../<repo>.worktrees/<slug>`, unless `--root` or `--path` is provided
+- Worktree path: `.codex/worktrees/<slug>`, unless `--root` or `--path` is provided
 - Fetch: runs `git fetch origin` when `--base` looks like `origin/...`, unless `--no-fetch` is set
 
 If the chosen path already exists, the command refuses to continue unless `--reuse` is set. When `--branch` names an existing local branch, the wrapper checks out that branch into the new worktree; otherwise it creates the branch from `--base`.
+
+When using the default path, the wrapper adds `.codex/worktrees/` to the repository's local `.git/info/exclude` file so the main checkout does not show Codex worktrees as untracked files.
 
 Relative `--root` and `--path` values are resolved from the directory where you invoked `codex-worktree`.
 
@@ -94,7 +96,7 @@ git worktree list
 Remove a worktree:
 
 ```sh
-git worktree remove ../my-repo.worktrees/fix-auth-timeout
+git worktree remove .codex/worktrees/fix-auth-timeout
 ```
 
 Delete the branch when done:

@@ -21,7 +21,7 @@ Wrapper options:
   --name NAME        Human-friendly name used to derive the default slug.
   --base REF         Base ref for new branches. Defaults to HEAD.
   --branch BRANCH    Branch to create or check out. Defaults to codex/<slug>.
-  --root DIR         Directory that will contain worktrees. Uses DIR/<slug>.
+  --root DIR         Directory that will contain worktrees. Defaults to .codex/worktrees.
   --path DIR         Exact worktree path. Overrides --root.
   --reuse            Reuse an existing worktree path instead of refusing it.
   --no-fetch         Do not fetch before using an origin/... base ref.
@@ -87,6 +87,22 @@ require_value() {
 
   if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
     die "$option requires a value"
+  fi
+}
+
+ensure_default_worktree_excluded() {
+  local exclude_file
+  local entry=".codex/worktrees/"
+
+  exclude_file=$(git -C "$repo_root" rev-parse --git-path info/exclude 2>/dev/null) || return 0
+  case "$exclude_file" in
+    /*) ;;
+    *) exclude_file="$repo_root/$exclude_file" ;;
+  esac
+
+  mkdir -p "$(dirname "$exclude_file")"
+  if [ ! -f "$exclude_file" ] || ! grep -qxF "$entry" "$exclude_file"; then
+    printf '%s\n' "$entry" >>"$exclude_file"
   fi
 }
 
@@ -199,8 +215,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this from inside a Git repository"
-repo_name=$(basename "$repo_root")
-repo_parent=$(cd "$(dirname "$repo_root")" && pwd -P)
+uses_default_root=0
 
 if [ -n "$name" ]; then
   slug=$(slugify "$name")
@@ -220,7 +235,8 @@ elif [ -n "$root_dir" ]; then
   worktree_root=$(abs_from_invocation "$root_dir")
   worktree_path="$worktree_root/$slug"
 else
-  worktree_path="$repo_parent/$repo_name.worktrees/$slug"
+  worktree_path="$repo_root/.codex/worktrees/$slug"
+  uses_default_root=1
 fi
 
 case "$base" in
@@ -277,6 +293,10 @@ if [ "$dry_run" -eq 1 ]; then
   printf 'codex command: '
   print_shell_command codex "${codex_args[@]}"
   exit 0
+fi
+
+if [ "$uses_default_root" -eq 1 ]; then
+  ensure_default_worktree_excluded
 fi
 
 if [ "$path_exists" -eq 1 ]; then
