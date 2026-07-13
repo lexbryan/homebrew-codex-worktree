@@ -4,6 +4,19 @@
 
 ## Install
 
+Initial Homebrew install before the `v0.1.0` release tarball exists:
+
+```sh
+brew install --HEAD lexbryan/codex-worktree/codex-worktree
+```
+
+Stable Homebrew install after `v0.1.0` is tagged and the formula has a stable `url` and `sha256`:
+
+```sh
+brew tap lexbryan/codex-worktree
+brew install codex-worktree
+```
+
 Local install:
 
 ```sh
@@ -123,11 +136,10 @@ codex --worktree --name fix-auth-timeout
 
 This is a single repository that is both the source repository and Homebrew tap: `lexbryan/homebrew-codex-worktree`.
 
-Users can install from the tap after it is published:
+Before `v0.1.0` is tagged, users must install the HEAD-only formula:
 
 ```sh
-brew tap lexbryan/codex-worktree
-brew install codex-worktree
+brew install --HEAD lexbryan/codex-worktree/codex-worktree
 ```
 
 Publish flow for this repository:
@@ -137,6 +149,11 @@ Create the GitHub repository `lexbryan/homebrew-codex-worktree`, then add the re
 ```sh
 git remote add origin git@github.com:lexbryan/homebrew-codex-worktree.git
 git push -u origin main
+```
+
+Tag `v0.1.0` when ready to publish a stable formula:
+
+```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
@@ -153,12 +170,20 @@ Then update the formula SHA and push the formula change:
 homepage "https://github.com/lexbryan/homebrew-codex-worktree"
 url "https://github.com/lexbryan/homebrew-codex-worktree/archive/refs/tags/v0.1.0.tar.gz"
 sha256 "<64-char sha256>"
+head "https://github.com/lexbryan/homebrew-codex-worktree.git", branch: "main"
 ```
 
 ```sh
 git add Formula/codex-worktree.rb
 git commit -m "Update formula sha256 for v0.1.0"
 git push
+```
+
+After that stable formula update is pushed, users can install without `--HEAD`:
+
+```sh
+brew tap lexbryan/codex-worktree
+brew install codex-worktree
 ```
 
 ## Development
