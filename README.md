@@ -2,6 +2,15 @@
 
 `codex-worktree` creates a Git worktree, then launches the real `codex` command from inside it. It is meant to feel like a lightweight `codex --worktree` wrapper while keeping all non-wrapper arguments available to Codex.
 
+## Requirements
+
+- macOS or Linux
+- Bash 4 or newer (the wrapper uses `printf '%q'` and arrays, so `sh`/`dash`/BusyBox `ash` will not work)
+- Git
+- `codex` on your `PATH`, or `CODEX_WORKTREE_CODEX_BIN` pointing at it
+
+Verified on macOS and on Ubuntu (bash 5.3, git 2.53, GNU sed 4.9).
+
 ## Install
 
 Initial Homebrew install before the `v0.1.0` release tarball exists:
@@ -195,3 +204,5 @@ Run the lightweight shell tests:
 ```sh
 test/run.sh
 ```
+
+The tests are portable and pass on both macOS and Linux. Homebrew on Linux can install the formula too, since it only copies `bin/codex-worktree` into place.
